@@ -2,3 +2,7 @@ node_modules
 dist
 *.local
 .DS_Store
+
+# Browser-tool snapshots and logs (Playwright MCP): never part of the project
+.playwright-mcp/
+/*.yml
