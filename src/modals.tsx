@@ -1,11 +1,11 @@
 import { useState } from 'react'
-import { Modal, Field, Toggle, numVal, useOnce } from './ui'
+import { Modal, Field, Toggle, arrowProps, numVal, useOnce } from './ui'
 import { useStore } from './store'
 import { VehicleIcon } from './VehicleIcon'
 import { PhotoField } from './PhotoField'
 import { CODING_DAYS, fuelTypesFor, partTypesFor } from './data'
 import { EXPENSE_CATEGORIES, PART_CONDITIONS, type CodingDay, type Expense, type ExpenseCategory, type FuelLog, type FuelType, type MaintItem, type PartCondition, type PartRecord, type PhotoView, type ServiceRecord, type Vehicle, type VehicleType } from './types'
-import { peso, todayISO, uid } from './logic'
+import { DATE_MIN, dateInRange, dateMax, fuelFields, odometerJumpSuspicious, peso, todayISO, uid } from './logic'
 import { MONTH_NAMES, codingDayFor, codingIsAuto, nextRenewal } from './plate'
 import { useFuelData } from './useFuelData'
 import { SetupMaintenanceModal } from './SetupMaintenance'
@@ -54,17 +54,35 @@ function LogModal({ initial, editFuel, editExpense, close }: { initial: 'fuel' |
   const [notes, setNotes] = useState(editExpense?.notes ?? '')
 
   if (!vehicle) return null
-  const recalc = (l: string, p: string) => {
-    const t = numVal(l) * numVal(p)
-    setTotal(t > 0 ? t.toFixed(2) : '')
+  // One place decides what the other two fuel fields become when one is edited (see fuelFields in logic.ts).
+  // `totalTyped` remembers whether the owner typed the total: their own figure is never overwritten, a worked-out one is.
+  const [totalTyped, setTotalTyped] = useState(!!editFuel)
+  const typeFuel = (edited: 'liters' | 'ppl' | 'total', value: string) => {
+    const next = { liters, ppl, total, [edited]: value }
+    if (edited === 'liters') setLiters(value); else if (edited === 'ppl') setPpl(value); else setTotal(value)
+    const typed = edited === 'total' ? value.trim() !== '' : totalTyped
+    if (edited === 'total') setTotalTyped(typed)
+    const out = fuelFields(edited, next, numVal, typed)
+    if (out.liters !== undefined) setLiters(out.liters)
+    if (out.ppl !== undefined) setPpl(out.ppl)
+    if (out.total !== undefined) { setTotal(out.total); if (out.total === '') setTotalTyped(false) }
   }
   const odoLow = !editing && numVal(odo) > 0 && numVal(odo) < (vehicle?.odometer ?? 0) && date >= todayISO()
-  const valid = (tab === 'fuel' ? numVal(liters) > 0 && numVal(total) > 0 && numVal(odo) > 0 : numVal(cost) > 0) && !odoLow
+  const valid = (tab === 'fuel' ? numVal(liters) > 0 && numVal(total) > 0 && numVal(odo) > 0 : numVal(cost) > 0) && !odoLow && dateInRange(date)
 
   const claim = useOnce()
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
-    if (!valid || !claim()) return
+    if (!valid) return
+    // An odometer far above the vehicle's current one is almost always a mistyped digit (800,000 for 80,000), and one wrong
+    // log would push the vehicle's odometer, and every service status, far out of line. Ask before saving a new entry.
+    // This runs BEFORE the one-shot lock, so answering No leaves the form usable.
+    const entered = numVal(odo)
+    if (!editing && odometerJumpSuspicious(vehicle.odometer, entered, vehicle.avgDailyKm)
+      && !confirm(`The odometer reading ${entered.toLocaleString()} km is far above this vehicle's current ${vehicle.odometer.toLocaleString()} km. Is that right?
+
+If it was a typo, choose Cancel and correct it.`)) return
+    if (!claim()) return
     const odometer = numVal(odo) || undefined
     if (tab === 'fuel') {
       const f = {
@@ -83,25 +101,26 @@ function LogModal({ initial, editFuel, editExpense, close }: { initial: 'fuel' |
 
   return (
     <Modal title={editing ? `Edit ${tab === 'fuel' ? 'Fuel Log' : 'Expense'}` : `Quick Log · ${vehicle.nickname}`} onClose={close}>
-      <div className={`seg-track mb-4 grid-cols-2 ${editing ? 'hidden' : 'grid'}`}>
-        {(['fuel', 'expense'] as const).map((t) => (
-          <button key={t} type="button" onClick={() => setTab(t)}
+      <div role="radiogroup" aria-label="Kind of entry" className={`seg-track mb-4 grid-cols-2 ${editing ? 'hidden' : 'grid'}`}>
+        {(['fuel', 'expense'] as const).map((t, ti, all) => (
+          <button key={t} type="button" role="radio" aria-checked={tab === t} onClick={() => setTab(t)}
+            {...arrowProps(ti, all.length, all.indexOf(tab), (n) => setTab(all[n]))}
             className={`min-h-11 text-[13px] font-semibold capitalize transition ${tab === t ? 'seg-on' : 'seg-off'}`}>
             {t}
           </button>
         ))}
       </div>
       <form onSubmit={submit} className="grid grid-cols-2 gap-3">
-        <Field label="Date"><input type="date" className="field" value={date} onChange={(e) => setDate(e.target.value)} required /></Field>
+        <Field label="Date"><input type="date" className="field" min={DATE_MIN} max={dateMax()} value={date} onChange={(e) => setDate(e.target.value)} required /></Field>
         <Field label="Odometer (km)"><input type="number" inputMode="numeric" className="field" value={odo} onChange={(e) => setOdo(e.target.value)} /></Field>
         {tab === 'fuel' ? (
           <>
             <Field label="Liters"><input type="number" inputMode="decimal" step="0.01" className="field" value={liters}
-              onChange={(e) => { setLiters(e.target.value); recalc(e.target.value, ppl) }} /></Field>
+              onChange={(e) => typeFuel('liters', e.target.value)} /></Field>
             <Field label="Price / Liter (₱)"><input type="number" inputMode="decimal" step="0.01" className="field" value={ppl}
-              onChange={(e) => { setPpl(e.target.value); recalc(liters, e.target.value) }} /></Field>
+              onChange={(e) => typeFuel('ppl', e.target.value)} /></Field>
             <Field label="Total Cost (₱)" className="col-span-2"><input type="number" inputMode="decimal" step="0.01" className="field" value={total}
-              onChange={(e) => { setTotal(e.target.value); if (numVal(liters) > 0) setPpl((numVal(e.target.value) / numVal(liters)).toFixed(2)) }} /></Field>
+              onChange={(e) => typeFuel('total', e.target.value)} /></Field>
             <Field label="Station" className="col-span-2"><input className="field" value={station} onChange={(e) => setStation(e.target.value)} placeholder="Petron, Shell…" /></Field>
             <div className="col-span-2"><Toggle checked={full} onChange={setFull} label="Full tank (used for km/L)" /></div>
           </>
@@ -172,7 +191,7 @@ function PartModal({ item, close }: { item?: PartRecord; close: () => void }) {
         <Field label="Amount (₱) *"><input type="number" inputMode="decimal" step="0.01" className="field" value={amount} onChange={(e) => setAmount(e.target.value)} required /></Field>
         <Field label="Shop"><input className="field" value={shop} onChange={(e) => setShop(e.target.value)} /></Field>
         <Field label="Installed Mileage (km) *"><input type="number" inputMode="numeric" className="field" value={km} onChange={(e) => setKm(e.target.value)} required /></Field>
-        <Field label="Replacement Date *"><input type="date" className="field" value={date} onChange={(e) => setDate(e.target.value)} required /></Field>
+        <Field label="Replacement Date *"><input type="date" className="field" min={DATE_MIN} max={dateMax()} value={date} onChange={(e) => setDate(e.target.value)} required /></Field>
         <Field label="Warranty (months)" className="col-span-2"><input type="number" inputMode="numeric" className="field" value={warranty} onChange={(e) => setWarranty(e.target.value)} placeholder="Optional" /></Field>
         <Field label="Notes" className="col-span-2"><input className="field" value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
         <button className="btn-primary col-span-2" type="submit">Save Record</button>
@@ -201,7 +220,7 @@ function EditServiceModal({ item, close }: { item: ServiceRecord; close: () => v
         }}
       >
         <p className="col-span-2 text-sm font-semibold">{item.name}</p>
-        <Field label="Date"><input type="date" className="field" value={date} onChange={(e) => setDate(e.target.value)} required /></Field>
+        <Field label="Date"><input type="date" className="field" min={DATE_MIN} max={dateMax()} value={date} onChange={(e) => setDate(e.target.value)} required /></Field>
         <Field label="Odometer (km)"><input type="number" inputMode="numeric" className="field" value={odo} onChange={(e) => setOdo(e.target.value)} required /></Field>
         <Field label="Cost (₱)"><input type="number" inputMode="decimal" step="0.01" className="field" value={cost} onChange={(e) => setCost(e.target.value)} /></Field>
         <Field label="Shop"><input className="field" value={shop} onChange={(e) => setShop(e.target.value)} /></Field>
@@ -232,7 +251,7 @@ function ServiceModal({ item, close }: { item: MaintItem; close: () => void }) {
         }}
       >
         <p className="col-span-2 text-sm font-semibold">{item.name}</p>
-        <Field label="Service Date"><input type="date" className="field" value={date} onChange={(e) => setDate(e.target.value)} required /></Field>
+        <Field label="Service Date"><input type="date" className="field" min={DATE_MIN} max={dateMax()} value={date} onChange={(e) => setDate(e.target.value)} required /></Field>
         <Field label="Odometer (km)"><input type="number" inputMode="numeric" className="field" value={odo} onChange={(e) => setOdo(e.target.value)} required /></Field>
         <div className="col-span-2"><Toggle checked={record} onChange={setRecord} label="Also record as expense" /></div>
         {record && (
@@ -255,7 +274,7 @@ function MaintModal({ item, close }: { item?: MaintItem; close: () => void }) {
   const [lastKm, setLastKm] = useState(String(item?.lastServiceKm ?? vehicle?.odometer ?? 0))
   const [lastDate, setLastDate] = useState(item?.lastServiceDate ?? todayISO())
   if (!vehicle) return null
-  const valid = name.trim() && (numVal(km) > 0 || numVal(mo) > 0)
+  const valid = name.trim() && (numVal(km) > 0 || numVal(mo) > 0) && dateInRange(lastDate)
   const claim = useOnce()
   return (
     <Modal title={item ? 'Edit Maintenance Item' : 'Add Maintenance Item'} onClose={close}>
@@ -276,7 +295,7 @@ function MaintModal({ item, close }: { item?: MaintItem; close: () => void }) {
         <Field label="Interval (km)"><input type="number" inputMode="numeric" className="field" value={km} onChange={(e) => setKm(e.target.value)} /></Field>
         <Field label="Interval (months)"><input type="number" inputMode="numeric" className="field" value={mo} onChange={(e) => setMo(e.target.value)} /></Field>
         <Field label="Last Service (km)"><input type="number" inputMode="numeric" className="field" value={lastKm} onChange={(e) => setLastKm(e.target.value)} /></Field>
-        <Field label="Last Service Date"><input type="date" className="field" value={lastDate} onChange={(e) => setLastDate(e.target.value)} /></Field>
+        <Field label="Last Service Date"><input type="date" className="field" min={DATE_MIN} max={dateMax()} value={lastDate} onChange={(e) => setLastDate(e.target.value)} /></Field>
         {!valid && <p className="col-span-2 text-xs text-slate-500">Set at least one interval (km and/or months).</p>}
         <button className="btn-primary col-span-2" type="submit" disabled={!valid}>Save</button>
         {item && (
@@ -402,7 +421,7 @@ function VehicleModal({ item, close, openModal }: { item?: Vehicle; close: () =>
         )}
         <p className="col-span-2 -mt-1 text-xs text-slate-500" aria-live="polite">
           {codingManual && shownCoding !== autoCoding ? (
-            <>Set by you. Your plate{autoCoding === 'Exempt' ? '' : ` would give ${autoCoding}`}. <button type="button" className="font-semibold text-orange-500 underline" onClick={() => setCodingManual(false)}>Use plate rule</button></>
+            <>Set by you. Your plate{autoCoding === 'Exempt' ? '' : ` would give ${autoCoding}`}. <button type="button" className="-my-3 inline-flex min-h-11 items-center align-middle font-semibold text-orange-500 underline" onClick={() => setCodingManual(false)}>Use plate rule</button></>
           ) : type === 'motorcycle' ? 'Motorcycles are not number-coded, so this is set to Exempt automatically.'
             : autoCoding === 'Exempt' ? 'Enter your plate number and the coding day fills in from its last digit.'
             : `Filled in from the last digit of your plate (${autoCoding}).`}

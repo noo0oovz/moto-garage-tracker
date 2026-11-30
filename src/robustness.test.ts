@@ -633,8 +633,10 @@ describe('servicing clears "never done" and "unknown"', () => {
   })
 
   it('the store clears both flags when an item is marked serviced or its newest record changes', () => {
+    // the clearing lives in the unit-tested applyMarkServiced / reconcileAfterServiceDelete; the store must use them
     const src = fs.readFileSync('src/store.tsx', 'utf8')
-    const hits = src.match(/unknownLast: undefined, neverDone: undefined/g) ?? []
-    expect(hits.length).toBeGreaterThanOrEqual(2)
+    expect(src).toMatch(/applyMarkServiced\(/)
+    expect(src).toMatch(/reconcileAfterServiceDelete\(/)
+    expect(src).toMatch(/unknownLast: undefined, neverDone: undefined/)
   })
 })

@@ -114,3 +114,25 @@ export function migrate(raw: unknown, now = new Date(), today = now.toISOString(
     lastBackupAt: typeof s.lastBackupAt === 'string' ? s.lastBackupAt : undefined,
   }
 }
+
+/** What a backup file holds, without applying it, so the owner can be told what an import would replace. Null if invalid. */
+export function describeBackup(json: string): { vehicles: number; records: number } | null {
+  try {
+    const s = migrate(JSON.parse(json))
+    if (!s) return null
+    return { vehicles: s.vehicles.length, records: s.fuel.length + s.expenses.length + s.services.length + s.parts.length + s.maint.length }
+  } catch { return null }
+}
+
+/**
+ * The question to ask before an import replaces the current data, or null when nothing would be lost (an empty garage).
+ * Importing replaces everything, so the message says what is coming in and what is about to go; an incoming file with no
+ * vehicles over a garage that has some gets a stronger warning, as that is the classic wrong-file accident.
+ */
+export function importWarning(current: { vehicles: number; records: number }, incoming: { vehicles: number; records: number }): string | null {
+  if (current.vehicles === 0 && current.records === 0) return null
+  const v = (n: number) => `${n} vehicle${n === 1 ? '' : 's'}`
+  const base = `This backup has ${v(incoming.vehicles)} and ${incoming.records} records. You currently have ${v(current.vehicles)} and ${current.records} records, and importing will replace them all.`
+  if (incoming.vehicles === 0) return `${base}\n\nThis backup has NO vehicles, so importing it will leave your garage empty. Continue?`
+  return `${base}\n\nContinue?`
+}

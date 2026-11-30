@@ -3,6 +3,7 @@ import { CalendarClock, ChevronRight, Cog, Download, FileSpreadsheet, Fuel, Gaug
 import { useStore } from './store'
 import { PageHeader, Segmented } from './ui'
 import { backupStatus, csvEscape } from './logic'
+import { describeBackup, importWarning } from './migrate'
 import type { Page, ThemeMode } from './types'
 
 /** One row of an inset-grouped list: icon tile, title, one muted line, and a chevron. */
@@ -42,7 +43,7 @@ const APPEARANCE: { value: ThemeMode; label: string }[] = [
 ]
 
 export function SettingsPage() {
-  const { state, importState, resetDemo, setTheme, markBackedUp } = useStore()
+  const { state, importState, resetDemo, setTheme, markBackedUp, saveError } = useStore()
   const backup = backupStatus(state)
   const fileRef = useRef<HTMLInputElement>(null)
   const [msg, setMsg] = useState('')
@@ -67,9 +68,21 @@ export function SettingsPage() {
 
   const onFile = async (f?: File) => {
     if (!f) return
-    const ok = importState(await f.text())
-    setMsg(ok ? 'Backup imported successfully.' : 'Import failed: not a valid MotoGarage backup.')
-    if (fileRef.current) fileRef.current.value = ''
+    try {
+      const text = await f.text()
+      const incoming = describeBackup(text)
+      if (!incoming) { setMsg('Import failed: not a valid MotoGarage backup.'); return }
+      // importing replaces everything, so say what is coming in and what is about to go (nothing to lose = no question)
+      const now = { vehicles: state.vehicles.length, records: state.fuel.length + state.expenses.length + state.services.length + state.parts.length + state.maint.length }
+      const q = importWarning(now, incoming)
+      if (q && !confirm(q)) { setMsg('Import cancelled. Your data was not changed.'); return }
+      const ok = importState(text)
+      setMsg(ok ? 'Backup imported successfully.' : 'Import failed: not a valid MotoGarage backup.')
+    } catch {
+      setMsg('Import failed: that file could not be read.')
+    } finally {
+      if (fileRef.current) fileRef.current.value = ''
+    }
   }
 
   return (
@@ -89,14 +102,14 @@ export function SettingsPage() {
         <ListRow icon={FileSpreadsheet} title="Export Logs to CSV" sub="Fuel and expenses, for spreadsheets" onClick={exportCsv} />
       </Group>
       <input ref={fileRef} type="file" accept="application/json,.json" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
-      {msg && <p role="status" className="px-4 text-[13px] font-medium" style={{ color: 'var(--brand)' }}>{msg}</p>}
+      {msg && <p role="status" className="px-4 text-[13px] font-medium" style={{ color: 'var(--brand)' }}>{saveError && /success|loaded/i.test(msg) ? 'Imported, but this browser could not store it. Export a backup now.' : msg}</p>}
 
       <Group title="Sample data" footnote="Replaces everything you have with two example vehicles, so you can look around. Your own vehicles and logs are erased.">
         <ListRow icon={RotateCcw} danger title="Load sample garage"
           onClick={() => { if (confirm('Replace ALL your data with the sample garage? Your own vehicles and logs will be erased. This cannot be undone.')) { resetDemo(); setMsg('Sample garage loaded.') } }} />
       </Group>
 
-      <p className="num px-2 text-center text-xs" style={{ color: 'var(--text-3)' }}>MotoGarage PH · data schema v{state.version}</p>
+      <p className="num px-2 text-center text-xs" style={{ color: 'var(--text-2)' }}>MotoGarage PH · data schema v{state.version}</p>
     </div>
   )
 }

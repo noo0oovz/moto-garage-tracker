@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useFuelData } from './useFuelData'
 import { ExternalLink, Fuel, Info, LocateFixed, MapPin, RefreshCw, Search, TriangleAlert, X } from 'lucide-react'
-import { Empty } from './ui'
+import { Empty, arrowProps } from './ui'
 import { useStore } from './store'
 import { fmtDate, peso } from './logic'
 import {
@@ -55,6 +55,8 @@ function AreaSearch({ data, value, onPick, placeholder }: { data: FwData; value:
   const box = useRef<HTMLDivElement>(null)
   const hits = useMemo(() => searchAreas(data, q, 10), [data, q])
   const fallback = useMemo(() => (hits.length === 0 ? nearbyFallback(data, q) : null), [data, q, hits.length])
+  // What the keyboard can choose is exactly what is on screen: the matches, or else the nearest monitored areas.
+  const optionKeys = useMemo(() => (hits.length > 0 ? hits.map((h) => h.key) : fallback ? fallback.near.map((n) => makeKey(n.place.region, n.place.area)) : []), [hits, fallback])
   const selected = useMemo(() => {
     for (const r of data.regions) for (const a of r.areas) if (makeKey(r, a) === value) return placeLabel(a)
     return ''
@@ -69,9 +71,9 @@ function AreaSearch({ data, value, onPick, placeholder }: { data: FwData; value:
 
   const pick = (key: string) => { onPick(key); setQ(''); setOpen(false) }
   const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setActive((a) => Math.min(a + 1, Math.max(hits.length - 1, 0))) }
+    if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setActive((a) => Math.min(a + 1, Math.max(optionKeys.length - 1, 0))) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)) }
-    else if (e.key === 'Enter' && open && hits[active]) { e.preventDefault(); pick(hits[active].key) }
+    else if (e.key === 'Enter' && open && optionKeys[active]) { e.preventDefault(); pick(optionKeys[active]) }
     else if (e.key === 'Escape') { setOpen(false) }
   }
   const show = open && q.trim().length > 0
@@ -83,7 +85,7 @@ function AreaSearch({ data, value, onPick, placeholder }: { data: FwData; value:
         <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden />
         <input
           id={`${id}-in`} role="combobox" aria-expanded={show} aria-controls={`${id}-list`} aria-autocomplete="list"
-          aria-activedescendant={show && hits[active] ? `${id}-o${active}` : undefined}
+          aria-activedescendant={show && optionKeys[active] ? `${id}-o${active}` : undefined}
           className="field pl-9 pr-10" autoComplete="off" autoCorrect="off" spellCheck={false} enterKeyHint="search"
           placeholder={selected || placeholder} value={q}
           onChange={(e) => { setQ(e.target.value); setOpen(true) }} onFocus={() => setOpen(true)} onKeyDown={onKey}
@@ -101,13 +103,13 @@ function AreaSearch({ data, value, onPick, placeholder }: { data: FwData; value:
               <li role="presentation" className="px-3 pb-1 pt-2 text-xs text-slate-500">
                 DOE doesn’t monitor {fallback.town}, {fallback.province}. Nearest monitored areas:
               </li>
-              {fallback.near.map((n) => {
+              {fallback.near.map((n, ni) => {
                 const k = makeKey(n.place.region, n.place.area)
                 return (
-                  <li key={k} role="option" aria-selected="false" onMouseDown={(e) => { e.preventDefault(); pick(k) }}
-                    className="flex min-h-11 cursor-pointer items-center justify-between gap-2 px-3 py-2 text-sm hover:bg-[var(--brand-bg)]">
+                  <li key={k} id={`${id}-o${ni}`} role="option" aria-selected={ni === active} onMouseDown={(e) => { e.preventDefault(); pick(k) }} onMouseEnter={() => setActive(ni)}
+                    className={`flex min-h-11 cursor-pointer items-center justify-between gap-2 px-3 py-2 text-sm hover:bg-[var(--brand-bg)] ${ni === active ? 'bg-[var(--brand-bg)]' : ''}`}>
                     <span className="min-w-0 break-words font-medium">{n.place.label}</span>
-                    <span className="shrink-0 text-xs text-slate-400">{Math.round(n.km)} km away</span>
+                    <span className="shrink-0 text-xs text-slate-500">{Math.round(n.km)} km away</span>
                   </li>
                 )
               })}
@@ -119,7 +121,7 @@ function AreaSearch({ data, value, onPick, placeholder }: { data: FwData; value:
               onMouseDown={(e) => { e.preventDefault(); pick(h.key) }} onMouseEnter={() => setActive(i)}
               className={`flex min-h-11 cursor-pointer items-center justify-between gap-2 px-3 py-2 text-sm ${i === active ? 'bg-[var(--brand-bg)]' : ''}`}>
               <span className="min-w-0 break-words font-medium">{h.label}</span>
-              <span className="shrink-0 text-xs text-slate-400">{groupLabel(h.region.id)}</span>
+              <span className="shrink-0 text-xs text-slate-500">{groupLabel(h.region.id)}</span>
             </li>
           ))}
         </ul>
@@ -146,11 +148,12 @@ function BrowseAreas({ data, value, onPick }: { data: FwData; value: string; onP
     <section aria-label="Browse areas" className="min-w-0">
       <span className="label">Or browse by area</span>
       <div role="tablist" aria-label="Island group" className="grid grid-cols-4 gap-0.5 p-0.5" style={{ background: 'var(--surface-2)', border: '1px solid var(--hairline)', borderRadius: 'var(--r-ctl)' }}>
-        {groups.map((g) => (
+        {groups.map((g, gi) => (
           <button key={g.id} role="tab" aria-selected={g.id === current.id} onClick={() => setOpen(g.id)}
+            {...arrowProps(gi, groups.length, groups.findIndex((x) => x.id === current.id), (n) => setOpen(groups[n].id))}
             className="min-h-11 rounded-[10px] px-1 text-[13px] font-semibold transition"
             style={g.id === current.id ? { background: 'var(--surface)', color: 'var(--text)', boxShadow: '0 1px 3px rgba(0,0,0,0.12), 0 0 0 0.5px var(--hairline)' } : { color: 'var(--text-2)' }}>
-            {g.label}<span className="ml-1 hidden text-xs opacity-70 sm:inline">{g.region!.areas.length}</span>
+            {g.label}<span className="ml-1 hidden text-xs sm:inline" style={{ color: 'var(--text-2)' }}>{g.region!.areas.length}</span>
           </button>
         ))}
       </div>
@@ -292,7 +295,7 @@ export function FuelWatchPage() {
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="text-[13px] font-medium" style={{ color: 'var(--text-2)' }}>
-              {mine ? `Your fuel · ${titleCase(pref!.brand)} ${titleCase(pref!.product)}` : `${geo.status === 'ok' && est ? 'Estimated price near you' : selected ? 'Typical price in your selected area' : 'Typical price'} · ${titleCase(product)}`}
+              {mine ? `Your fuel · ${titleCase(pref!.brand)} ${titleCase(pref!.product)}` : `${geo.status === 'ok' && est && !selected ? 'Estimated price near you' : selected ? 'Typical price in your selected area' : 'Typical price'} · ${titleCase(product)}`}
             </p>
             {mine ? (
               <>
@@ -302,7 +305,7 @@ export function FuelWatchPage() {
                   {mine.estimated ? `estimated this week (measured ${fmtDate(focus!.region.weekStart)} ${mine.delta < 0 ? '−' : '+'}${peso(Math.abs(mine.delta), 2)} announced)` : `measured ${fmtDate(focus!.region.weekStart)}`}
                 </p>
               </>
-            ) : est ? (
+            ) : est && !selected ? (
               <>
                 <p className="num my-1 text-[32px] font-semibold leading-tight tracking-tight">{peso(est.price, 2)}<span className="text-lg font-medium" style={{ color: 'var(--text-2)' }}> /L</span></p>
                 <p className="text-sm" style={{ color: 'var(--text-2)' }}>
@@ -343,9 +346,10 @@ export function FuelWatchPage() {
         <AreaSearch data={data} value={areaKey} onPick={choose} placeholder={nearOk ? `Nearest to me: ${placeLabel(nearOk.place.area)}` : 'e.g. Davao, Parañaque, Cebu…'} />
         <div>
           <span className="label">Fuel</span>
-          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Fuel product">
-            {FW_PRODUCTS.map((p) => (
-              <button key={p} role="tab" aria-selected={product === p} onClick={() => { setProduct(p); lsSet(LS_PRODUCT, p) }}
+          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Fuel product">
+            {FW_PRODUCTS.map((p, pi) => (
+              <button key={p} role="radio" aria-checked={product === p} onClick={() => { setProduct(p); lsSet(LS_PRODUCT, p) }}
+                {...arrowProps(pi, FW_PRODUCTS.length, FW_PRODUCTS.indexOf(product), (n) => { setProduct(FW_PRODUCTS[n]); lsSet(LS_PRODUCT, FW_PRODUCTS[n]) })}
                 className="min-h-11 shrink-0 rounded-full px-3.5 text-[13px] font-medium transition"
                 style={product === p ? { background: 'var(--brand-bg)', color: 'var(--brand)', boxShadow: 'inset 0 0 0 1px var(--brand)' } : { background: 'var(--surface-2)', color: 'var(--text-2)' }}>
                 {titleCase(p)}
@@ -378,7 +382,7 @@ export function FuelWatchPage() {
                 <li key={r.brand}>
                   <div className="mb-1 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-sm">
                     <span className="flex items-center gap-2 font-semibold">
-                      {titleCase(r.brand)}{r.brand === 'INDEPENDENT' && <span className="text-xs font-normal text-slate-400">(unbranded stations)</span>}
+                      {titleCase(r.brand)}{r.brand === 'INDEPENDENT' && <span className="text-xs font-normal text-slate-500">(unbranded stations)</span>}
                       {r.brand === lowestBrand && <span className="text-[12px] font-medium" style={{ color: 'var(--ok)' }}>Lowest</span>}
                     </span>
                     <span className="text-right tabular-nums">
@@ -422,7 +426,7 @@ export function FuelWatchPage() {
             {nearest.filter((n) => n.km <= MAX_NEAR_KM).map((n) => (
               <li key={`${n.place.region.id}${n.place.label}`}>
                 <button className="flex min-h-11 w-full items-center justify-between gap-2 py-1 text-left text-sm" onClick={() => choose(makeKey(n.place.region, n.place.area))}>
-                  <span className="min-w-0 break-words">{n.place.label} <span className="text-slate-400">· {Math.round(n.km)} km</span></span>
+                  <span className="min-w-0 break-words">{n.place.label} <span className="text-slate-500">· {Math.round(n.km)} km</span></span>
                   <span className="shrink-0 font-bold tabular-nums">{(() => { const t = typicalCurrent(data, n.place.region, n.place.area, product, today); return t ? peso(t.price, 2) : '—' })()}</span>
                 </button>
               </li>

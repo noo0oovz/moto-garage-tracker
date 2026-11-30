@@ -39,7 +39,7 @@ export function LogsPage({ open }: { open: Open }) {
     (!needle || `${r.place} ${r.desc} ${r.category}`.toLowerCase().includes(needle)))
   const max = Math.max(1, ...Object.values(sum.byCat))
   const visible = shown.slice(0, limit)
-  const del = (r: (typeof rows)[number]) => { if (confirm('Delete this entry?')) deleteLog(r.kind, r.id) }
+  const del = (r: (typeof rows)[number]) => { if (!linkedIds.has(r.id) && confirm('Delete this entry?')) deleteLog(r.kind, r.id) }
   // Set lookup: a per-row find() over every expense is O(rows x expenses) and freezes the page on a big ledger.
   const linkedIds = new Set(state.expenses.filter((x) => x.sourceId).map((x) => x.id))
   const linked = (r: (typeof rows)[number]) => r.kind === 'expense' && linkedIds.has(r.id)
@@ -52,11 +52,10 @@ export function LogsPage({ open }: { open: Open }) {
       if (x) open({ kind: 'log', tab: 'expense', editExpense: x })
     }
   }
-  const EditBtn = ({ r }: { r: (typeof rows)[number] }) => linked(r) ? (
-    <span className="grid h-11 w-11 shrink-0 place-items-center opacity-40" style={{ color: 'var(--text-3)' }} title="Edit this from Service History or Parts"><Pencil size={16} /></span>
-  ) : (
-    <IconBtn label="Edit" onClick={() => edit(r)}><Pencil size={16} /></IconBtn>
-  )
+  // An entry made by a part or a service record belongs to that record: edit or delete it there, so Parts, Service History
+  // and Logs always agree. The note is visible text, not only a tooltip, so it is readable on a touch screen too.
+  const EditBtn = ({ r }: { r: (typeof rows)[number] }) => linked(r) ? null : <IconBtn label="Edit" onClick={() => edit(r)}><Pencil size={16} /></IconBtn>
+  const DelBtn = ({ r }: { r: (typeof rows)[number] }) => linked(r) ? null : <IconBtn label="Delete" onClick={() => del(r)}><Trash2 size={16} /></IconBtn>
 
   return (
     <div className="page space-y-5">
@@ -112,11 +111,12 @@ export function LogsPage({ open }: { open: Open }) {
                         {fmtDate(r.date)}{r.odometer ? ` · ${num(r.odometer)} km` : ''}{r.kmPerL ? ` · ${r.kmPerL.toFixed(1)} km/L` : ''}
                       </p>
                       {r.desc && <p className="text-[13px] leading-snug [overflow-wrap:anywhere]" style={{ color: 'var(--text-2)' }}>{r.desc}</p>}
+                      {linked(r) && <p className="text-[12px] leading-snug" style={{ color: 'var(--text-2)' }}>From Parts or Service History. Change it there.</p>}
                     </div>
                     <span className="num shrink-0 text-[15px] font-semibold">{peso(r.cost, 2)}</span>
                     <div className="flex shrink-0">
                       <EditBtn r={r} />
-                      <IconBtn label="Delete" onClick={() => del(r)}><Trash2 size={16} /></IconBtn>
+                      <DelBtn r={r} />
                     </div>
                   </li>
                 ))}
@@ -138,7 +138,7 @@ export function LogsPage({ open }: { open: Open }) {
                         <td className="num px-4 py-3">{r.odometer ? `${num(r.odometer)} km` : '—'}</td>
                         <td className="num px-4 py-3">{r.kmPerL ? r.kmPerL.toFixed(1) : '—'}</td>
                         <td className="num whitespace-nowrap px-4 py-3 text-right font-semibold">{peso(r.cost, 2)}</td>
-                        <td className="whitespace-nowrap px-2 py-1"><div className="flex"><EditBtn r={r} /><IconBtn label="Delete" onClick={() => del(r)}><Trash2 size={16} /></IconBtn></div></td>
+                        <td className="whitespace-nowrap px-2 py-1"><div className="flex">{linked(r) ? <span className="px-2 text-[12px]" style={{ color: 'var(--text-2)' }}>From Parts / Service</span> : <><EditBtn r={r} /><DelBtn r={r} /></>}</div></td>
                       </tr>
                     ))}
                   </tbody>
@@ -196,7 +196,7 @@ export function ChecklistPage() {
                         {on && <Check size={14} strokeWidth={3} />}
                       </span>
                       <span className="min-w-0">
-                        <span className="block text-[15px] font-medium leading-snug" style={on ? { color: 'var(--text-3)', textDecoration: 'line-through' } : undefined}>{i.label}</span>
+                        <span className="block text-[15px] font-medium leading-snug" style={on ? { color: 'var(--text-2)', textDecoration: 'line-through' } : undefined}>{i.label}</span>
                         <span className="block text-[13px] leading-snug" style={{ color: 'var(--text-2)' }}>{i.hint}</span>
                       </span>
                     </button>

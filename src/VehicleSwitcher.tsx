@@ -31,14 +31,14 @@ export function VehicleSwitcher({ compact = false, slim = false, onAdd }: { comp
       ) : (
       <button
         type="button" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-label={`Active vehicle: ${vehicle.nickname}. ${many ? 'Change vehicle' : 'Vehicle options'}`}
-        className={`flex w-full min-w-0 items-center gap-3 text-left transition active:scale-[0.99] ${compact ? 'min-h-11 px-2' : 'min-h-14 px-3 py-2'}`}
+        className={`flex w-full min-w-0 shrink-0 items-center gap-3 text-left transition active:scale-[0.99] ${compact ? 'min-h-11 px-2' : 'min-h-14 px-3 py-2'}`}
         style={{ background: 'var(--surface)', border: '1px solid var(--hairline)', borderRadius: 'var(--r-ctl)' }}
       >
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-[10px]" style={{ background: 'var(--brand-bg)', color: 'var(--brand)' }}><VehicleIcon v={vehicle} /></span>
         <span className="min-w-0 flex-1">
-          <span className="block break-words text-[15px] font-semibold leading-tight">{vehicle.nickname}</span>
+          <span className="block text-[15px] font-semibold leading-tight [overflow-wrap:anywhere]">{vehicle.nickname}</span>
           {!compact && (
-            <span className="num block text-xs" style={{ color: 'var(--text-2)' }}>
+            <span className="num block text-xs [overflow-wrap:anywhere]" style={{ color: 'var(--text-2)' }}>
               {[vehicle.plate, `${num(vehicle.odometer)} km`].filter(Boolean).join(' · ')}
             </span>
           )}

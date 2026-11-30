@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Check, ChevronDown, Info } from 'lucide-react'
-import { Modal, Toggle, numVal, useOnce } from './ui'
+import { Modal, Toggle, arrowProps, numVal, useOnce } from './ui'
 import { useStore } from './store'
 import { LAST_DONE_LABEL, keysCoveredBy, lastServiceFor, planFor, type LastDone, type PlanItem } from './intervals'
 import { todayISO } from './logic'
@@ -113,7 +113,7 @@ export function SetupMaintenanceModal({ vehicleId, close }: { vehicleId: string;
     <Modal title={step === 1 ? 'Set up maintenance' : `What needs servicing · ${vehicle.nickname}`} onClose={close}>
       {step === 1 ? (
         <div className="space-y-5">
-          <p className="text-sm text-slate-600">
+          <p className="text-sm text-slate-600 [overflow-wrap:anywhere]">
             Tell us a little about <b>{vehicle.nickname}</b> and we will suggest what to look after and when. You do not need to know any numbers.
           </p>
 
@@ -135,8 +135,9 @@ export function SetupMaintenanceModal({ vehicleId, close }: { vehicleId: string;
               <fieldset>
                 <legend className="label">What kind of motorcycle is it?</legend>
                 <div className="grid gap-2" role="radiogroup" aria-label="Kind of motorcycle">
-                  {BIKE_TYPES.map((b) => (
+                  {BIKE_TYPES.map((b, bi) => (
                     <button key={b.value} type="button" role="radio" aria-checked={bikeType === b.value}
+                      {...arrowProps(bi, BIKE_TYPES.length, BIKE_TYPES.findIndex((x) => x.value === bikeType), (n) => { setBikeType(BIKE_TYPES[n].value); setTransmission(BIKE_TYPES[n].value === 'scooter' ? 'cvt' : 'manual') })}
                       onClick={() => { setBikeType(b.value); setTransmission(b.value === 'scooter' ? 'cvt' : 'manual') }}
                       className="min-h-14 px-3 py-2 text-left text-sm transition" style={bikeType === b.value ? { background: 'var(--brand-bg)', boxShadow: 'inset 0 0 0 1px var(--brand)', borderRadius: 'var(--r-ctl)', fontWeight: 600 } : { background: 'var(--surface-2)', borderRadius: 'var(--r-ctl)' }}>
                       <span className="block">{b.label} <span className="font-normal text-slate-500">· {b.hint}</span></span>
@@ -209,9 +210,10 @@ export function SetupMaintenanceModal({ vehicleId, close }: { vehicleId: string;
                   <>
                     <p className="mb-1 mt-3 text-xs font-semibold text-slate-500">When was this last done?</p>
                     <div className="grid grid-cols-6 gap-1.5" role="radiogroup" aria-label={`When was ${r.item.name} last done?`}>
-                      {ANSWERS.map((a) => (
+                      {ANSWERS.map((a, ai) => (
                         // Three time-based answers on the first row, then the two "no history" answers sharing the second.
                         <button key={a} type="button" role="radio" aria-checked={r.answer === a} onClick={() => patch(i, { answer: a })}
+                          {...arrowProps(ai, ANSWERS.length, r.answer ? ANSWERS.indexOf(r.answer) : -1, (n) => patch(i, { answer: ANSWERS[n] }))}
                           className={`${a === 'never' || a === 'unknown' ? 'col-span-3' : 'col-span-2'} min-h-11 rounded-[10px] px-1.5 text-[13px] font-medium transition`} style={r.answer === a ? { background: 'var(--brand-bg)', color: 'var(--brand)', boxShadow: 'inset 0 0 0 1px var(--brand)' } : { background: 'var(--surface-2)', color: 'var(--text-2)' }}>
                           {LAST_DONE_LABEL[a]}
                         </button>

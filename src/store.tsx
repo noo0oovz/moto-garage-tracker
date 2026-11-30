@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { AppState, Expense, FuelLog, MaintItem, PartRecord, ServiceRecord, ThemeMode, Vehicle } from './types'
 import { STORAGE_KEY, buildDemoState, buildEmptyState } from './data'
-import { latestService, syncLinkedExpense, todayISO, uid } from './logic'
+import { applyMaintEdit, applyMarkServiced, latestService, reconcileAfterServiceDelete, syncLinkedExpense, todayISO, uid } from './logic'
 import { migrate } from './migrate'
 import { resolveTheme, themeColor } from './theme'
 
@@ -131,18 +131,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         expenses: s.expenses.filter((m) => m.vehicleId !== id),
         services: s.services.filter((m) => m.vehicleId !== id),
         parts: s.parts.filter((m) => m.vehicleId !== id),
+        checklist: Object.fromEntries(Object.entries(s.checklist).filter(([vid]) => vid !== id)),
         activeVehicleId: s.activeVehicleId === id ? (vehicles[0]?.id ?? '') : s.activeVehicleId,
       }
     }),
     saveMaint: (m) => setState((s) =>
-      m.id
-        ? { ...s, maint: s.maint.map((x) => (x.id === m.id ? ({ ...m, id: m.id } as MaintItem) : x)) }
+      m.id && s.maint.some((x) => x.id === m.id)
+        // an edit: start from the saved item, so what the form does not show (guide key, source, history flags) is kept
+        ? { ...s, maint: s.maint.map((x) => (x.id === m.id ? applyMaintEdit(x, { name: m.name, intervalKm: m.intervalKm, intervalMonths: m.intervalMonths, lastServiceKm: m.lastServiceKm, lastServiceDate: m.lastServiceDate }) : x)) }
         : { ...s, maint: [...s.maint, { ...m, id: uid() }] }),
     deleteMaint: (id) => setState((s) => ({ ...s, maint: s.maint.filter((m) => m.id !== id) })),
     markServiced: (id, p) => setState((s) => {
       const item = s.maint.find((m) => m.id === id)
       if (!item) return s
-      const maint = s.maint.map((m) => (m.id === id ? { ...m, lastServiceKm: p.odometer, lastServiceDate: p.date, unknownLast: undefined, neverDone: undefined } : m))
+      const maint = s.maint.map((m) => (m.id === id ? applyMarkServiced(m, p) : m))
       const recId = uid()
       const record: ServiceRecord = {
         id: recId, vehicleId: item.vehicleId, maintItemId: id, name: item.name, date: p.date, odometer: p.odometer,
@@ -192,9 +194,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       return { ...s, expenses: s.expenses.map((x) => (x.id === id ? { ...e, id, vehicleId: cur.vehicleId, sourceId: cur.sourceId } : x)), vehicles: bumpOdo(s.vehicles, cur.vehicleId, e.odometer) }
     }),
     markBackedUp: () => setState((s) => ({ ...s, lastBackupAt: new Date().toISOString() })),
-    deleteService: (id) => setState((s) => ({
-      ...s, services: s.services.filter((x) => x.id !== id), expenses: s.expenses.filter((e) => e.sourceId !== id),
-    })),
+    deleteService: (id) => setState((s) => {
+      const gone = s.services.find((x) => x.id === id)
+      const services = s.services.filter((x) => x.id !== id)
+      return { ...s, services, expenses: s.expenses.filter((e) => e.sourceId !== id), maint: reconcileAfterServiceDelete(s.maint, services, gone) }
+    }),
     addPart: (p) => setState((s) => {
       const id = uid()
       const expense: Expense = {

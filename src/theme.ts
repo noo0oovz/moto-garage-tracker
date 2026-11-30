@@ -22,7 +22,7 @@ export interface Palette {
 
 export const LIGHT: Palette = {
   canvas: '#F2F2F7', surface: '#FFFFFF', surface2: '#F7F7FA', hairline: 'rgba(60,60,67,0.14)',
-  text: '#1C1C1E', text2: '#6C6C70', text3: '#8E8E93',
+  text: '#1C1C1E', text2: '#6C6C70', text3: '#86868B',
   brand: '#0A6E8A', brandOn: '#FFFFFF', brandBg: '#E3F1F5',
   ok: '#1E7A3C', okBg: '#E6F4EA',
   soon: '#8A5A00', soonBg: '#FFF4DC',

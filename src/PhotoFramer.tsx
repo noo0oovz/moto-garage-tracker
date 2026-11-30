@@ -67,7 +67,7 @@ export function PhotoFramer({ src, view, onChange }: { src: string; view: PhotoV
         aria-label="Photo position. Drag to move the photo, or use the arrow keys. Plus and minus change the zoom."
         onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
         className="relative w-full overflow-hidden outline-none"
-        style={{ borderRadius: 'var(--r-ctl)', border: '1px solid var(--hairline)', touchAction: 'none', cursor: canMove ? (dragging ? 'grabbing' : 'grab') : 'default' }}
+        style={{ borderRadius: 'var(--r-ctl)', border: '1px solid var(--hairline)', touchAction: canMove ? 'none' : 'pan-y', cursor: canMove ? (dragging ? 'grabbing' : 'grab') : 'default' }}
       >
         <FramedPhoto src={src} view={view} />
         {canMove && (

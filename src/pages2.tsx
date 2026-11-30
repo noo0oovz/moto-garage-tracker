@@ -32,8 +32,12 @@ export function FuelPage({ open }: { open: Open }) {
     const all = state.fuel.filter((f) => f.vehicleId === vehicle.id)
     const eff = fuelEfficiency(all)
     const rows = all.filter((f) => inRange(f.date, range)).sort((a, b) => (a.date < b.date ? 1 : -1))
+    // Each fill-up's km/L needs the fill-up before it, even one outside the range, so the per-row figures use every log.
+    // The headline average, though, sits beside Spent and Litres for the chosen range, so it averages only that range's fill-ups.
+    const inRangeEff = rows.map((r) => eff.map[r.id]).filter((n): n is number => typeof n === 'number' && Number.isFinite(n))
+    const rangeAvg = inRangeEff.length ? inRangeEff.reduce((s, n) => s + n, 0) / inRangeEff.length : null
     return {
-      rows, eff,
+      rows, eff, rangeAvg,
       total: rows.reduce((s, r) => s + r.totalCost, 0),
       liters: rows.reduce((s, r) => s + r.liters, 0),
     }
@@ -49,7 +53,7 @@ export function FuelPage({ open }: { open: Open }) {
         {/* the spend is the headline, so it gets the full width and a number can never be split across two lines */}
         <div className="col-span-2"><Stat label="Spent" value={peso(data.total, 2)} /></div>
         <Stat label="Litres" value={num(data.liters, 1)} />
-        <Stat label="Average" value={data.eff.avg ? `${data.eff.avg.toFixed(1)} km/L` : '—'} />
+        <Stat label="Average" value={data.rangeAvg ? `${data.rangeAvg.toFixed(1)} km/L` : '—'} />
       </section>
 
       {data.rows.length === 0 ? <Empty>No fuel logs in this period.</Empty> : (
@@ -113,7 +117,7 @@ export function HistoryPage({ open }: { open: Open }) {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline justify-between gap-3">
                     <p className="min-w-0 text-[15px] font-medium leading-snug [overflow-wrap:anywhere]">{s.name}</p>
-                    <span className="num shrink-0 text-[15px] font-semibold" style={s.cost ? undefined : { color: 'var(--text-3)', fontWeight: 400 }}>{s.cost ? peso(s.cost, 2) : 'No cost'}</span>
+                    <span className="num shrink-0 text-[15px] font-semibold" style={s.cost ? undefined : { color: 'var(--text-2)', fontWeight: 400 }}>{s.cost ? peso(s.cost, 2) : 'No cost'}</span>
                   </div>
                   <p className="num text-[13px] leading-snug [overflow-wrap:anywhere]" style={{ color: 'var(--text-2)' }}>{fmtDate(s.date)} · {num(s.odometer)} km{s.shopName ? ` · ${s.shopName}` : ''}</p>
                 </div>
@@ -166,7 +170,7 @@ export function PartsPage({ open }: { open: Open }) {
                     <p className="text-[13px] leading-snug [overflow-wrap:anywhere]" style={{ color: 'var(--text-2)' }}>{detail}</p>
                     <p className="num text-[13px] leading-snug" style={{ color: 'var(--text-2)' }}>
                       {fmtDate(p.date)} · {num(p.installedKm)} km
-                      {w && <span style={{ color: w.active ? 'var(--ok)' : 'var(--text-3)' }}> · {w.active ? `Warranty ${w.days}d left` : 'Warranty expired'}</span>}
+                      {w && <span style={{ color: w.active ? 'var(--ok)' : 'var(--text-2)' }}> · {w.active ? (w.days === 0 ? 'Warranty ends today' : `Warranty ${w.days}d left`) : 'Warranty expired'}</span>}
                     </p>
                     {p.notes && <p className="text-[13px] leading-snug [overflow-wrap:anywhere]" style={{ color: 'var(--text-2)' }}>{p.notes}</p>}
                   </div>

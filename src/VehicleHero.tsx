@@ -64,10 +64,10 @@ export function VehicleHero({ v, open, save, go }: {
   return (
     <section className="card overflow-hidden md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)] md:items-center" aria-label={`${v.nickname} summary`}>
       <div className="px-5 pt-5 md:col-start-1 md:row-start-1">
-        <h2 className="break-words text-[17px] font-semibold leading-snug tracking-tight">{v.nickname}</h2>
-        <p className="num text-[13px]" style={{ color: 'var(--text-2)' }}>{subtitle(v)}</p>
+        <h2 className="text-[17px] font-semibold leading-snug tracking-tight [overflow-wrap:anywhere]">{v.nickname}</h2>
+        <p className="num text-[13px] [overflow-wrap:anywhere]" style={{ color: 'var(--text-2)' }}>{subtitle(v)}</p>
         {/* the dominant figure */}
-        <p className="num mt-3 text-[44px] font-bold leading-none tracking-tight" aria-label={`Odometer ${num(v.odometer)} kilometres`}>
+        <p className="num mt-3 text-[clamp(30px,11vw,44px)] font-bold leading-none tracking-tight sm:text-[44px]" aria-label={`Odometer ${num(v.odometer)} kilometres`}>
           {num(v.odometer)}<span className="ml-1.5 text-[17px] font-medium tracking-normal" style={{ color: 'var(--text-2)' }}>km</span>
         </p>
         <p className="num mt-1.5 text-[13px]" style={{ color: 'var(--text-2)' }}>~{num(v.avgDailyKm)} km/day</p>

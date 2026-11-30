@@ -14,6 +14,9 @@ export function todayISO() { return toISO(new Date()) }
 export function isISODate(s: unknown): s is string {
   if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false
   const [y, m, d] = s.split('-').map(Number)
+  // JavaScript reads years 0-99 as 1900-1999, so a date typed as 0026-05-10 would pass the check below as 1926 and then
+  // fail the exact-year comparison. Reject it up front so every caller agrees with what is kept on reload.
+  if (y < 1000) return false
   const t = new Date(y, m - 1, d)
   return t.getFullYear() === y && t.getMonth() === m - 1 && t.getDate() === d
 }
@@ -382,4 +385,112 @@ export function rowStatus(
   const pick = headlineLimit(m, h, avgDailyKm, today)
   const shown = pick === 'time' ? time : pick === 'km' ? km : km.known ? km : time
   return { text: shown.known ? shown.label : '', over }
+}
+
+// ---- Pure state transitions for the maintenance data ------------------------------------------------------------------
+// These live here, not inside the store hook, so they can be unit-tested without a browser.
+
+/** True when `a` is a later service than `b` (by date, then by odometer). */
+const laterService = (a: { date: string; odometer: number }, b: { date: string; odometer: number }) =>
+  a.date === b.date ? a.odometer > b.odometer : a.date > b.date
+
+/**
+ * Apply an edit from the maintenance form to a saved item, keeping everything the form does not show.
+ * The form only knows the name, the intervals and the last-service km/date. The history flags describe what the owner
+ * told us about the last service, so they are cleared only when the owner has actually changed that last-service
+ * information: an edit of just the name or an interval must not turn "we don't know when this was done" into a
+ * fabricated date, nor strip the guide key (which gives the item its icon and its "why this matters" text).
+ */
+export function applyMaintEdit(
+  saved: MaintItem,
+  form: { name: string; intervalKm?: number; intervalMonths?: number; lastServiceKm: number; lastServiceDate: string },
+): MaintItem {
+  const historyChanged = form.lastServiceKm !== saved.lastServiceKm || form.lastServiceDate !== saved.lastServiceDate
+  return {
+    ...saved,
+    name: form.name,
+    intervalKm: form.intervalKm,
+    intervalMonths: form.intervalMonths,
+    lastServiceKm: form.lastServiceKm,
+    lastServiceDate: form.lastServiceDate,
+    // the owner has now said when it was done, so it is no longer unknown or "never"
+    unknownLast: historyChanged ? undefined : saved.unknownLast,
+    neverDone: historyChanged ? undefined : saved.neverDone,
+    // a hand-typed interval on a guide item is the owner's own number now
+    source: saved.source === 'general' && (form.intervalKm !== saved.intervalKm || form.intervalMonths !== saved.intervalMonths) ? 'custom' : saved.source,
+  }
+}
+
+/**
+ * Record that an item was serviced. The item's "last service" only moves forward: logging an older service (a receipt
+ * entered late) is kept in the history but does not make the item look less recently serviced than it is.
+ */
+export function applyMarkServiced(item: MaintItem, p: { date: string; odometer: number }): MaintItem {
+  const newer = laterService(p, { date: item.lastServiceDate, odometer: item.lastServiceKm }) || item.unknownLast === true || item.neverDone === true
+  if (!newer) return item
+  return { ...item, lastServiceKm: p.odometer, lastServiceDate: p.date, unknownLast: undefined, neverDone: undefined }
+}
+
+/**
+ * After a service record is deleted, point its maintenance item at the newest remaining record. With none left the item
+ * keeps its last known figures: deleting a record does not un-do the work, and we have no better date to offer.
+ */
+export function reconcileAfterServiceDelete(maint: MaintItem[], remaining: ServiceRecord[], deleted: ServiceRecord | undefined): MaintItem[] {
+  if (!deleted?.maintItemId) return maint
+  const newest = latestService(remaining, deleted.maintItemId)
+  if (!newest) return maint
+  return maint.map((m) => (m.id === deleted.maintItemId ? { ...m, lastServiceKm: newest.odometer, lastServiceDate: newest.date } : m))
+}
+
+/**
+ * Keep litres, price per litre and total cost consistent as the owner types into any one of them.
+ * `totalTyped` says whether the owner typed the total themselves (true) or it was only worked out from litres x price
+ * (false): a typed total is the owner's figure and is never wiped, a worked-out one goes away with what it came from.
+ *  - total edited: the price is total / litres once litres are known;
+ *  - litres or price edited and both are now known: the total is litres x price, unless the owner typed the total, in
+ *    which case the total stays and the edited field is checked against it by working out the OTHER one;
+ *  - only one of litres / price is known: a typed total stays and the missing one is worked out from it; a worked-out
+ *    total is cleared, since what it came from has gone.
+ * Values are the text in the form; the result is the new text for the fields to change (undefined = leave as is).
+ */
+export function fuelFields(
+  edited: 'liters' | 'ppl' | 'total',
+  v: { liters: string; ppl: string; total: string },
+  num: (s: string) => number,
+  totalTyped = false,
+): { liters?: string; ppl?: string; total?: string } {
+  const l = num(v.liters), p = num(v.ppl), t = num(v.total)
+  if (edited === 'total') return l > 0 && t > 0 ? { ppl: (t / l).toFixed(2) } : {}
+  if (totalTyped && t > 0) {
+    // the owner's total is the fixed point: work out whichever of price / litres they have not given us
+    if (edited === 'liters') return l > 0 ? { ppl: (t / l).toFixed(2) } : {}
+    return p > 0 ? { liters: (t / p).toFixed(2) } : {}
+  }
+  if (l > 0 && p > 0) return { total: (l * p).toFixed(2) }
+  // nothing typed to protect, and not enough left to work a total out: a worked-out total goes away
+  return { total: '' }
+}
+
+/** The earliest and latest dates the date fields accept. Early enough for any vehicle's history, late enough for a warranty
+ *  or a deliberately future-dated entry, and tight enough that a mistyped year (0026, or 20266) is caught by the field. */
+export const DATE_MIN = '1990-01-01'
+export const dateMax = (today = todayISO()) => `${Number(today.slice(0, 4)) + 5}-12-31`
+/** Whether a date is one the date fields accept: a real date within DATE_MIN and dateMax. */
+export const dateInRange = (d: string, today = todayISO()) => isISODate(d) && d >= DATE_MIN && d <= dateMax(today)
+
+/**
+ * Whether a typed odometer reading is so far above the vehicle's current one that it is almost certainly a typo (an extra
+ * digit: 800,000 for 80,000). A real gap is normally a few thousand km between fill-ups, but someone who has not logged
+ * for months can cover more, so the limit also grows with the time since the vehicle's last reading was entered.
+ * `daysSince` is how long ago the current reading was last updated, or undefined when that is not known.
+ */
+export function odometerJumpSuspicious(current: number, entered: number, avgDailyKm: number, daysSince?: number): boolean {
+  if (!(entered > 0) || !(current >= 0) || entered <= current) return false
+  const gap = entered - current
+  const daily = avgDailyKm > 0 && Number.isFinite(avgDailyKm) ? avgDailyKm : 40
+  const days = daysSince !== undefined && daysSince > 0 ? daysSince : 0
+  // generous: three times what the daily use would explain over that time, never less than 3,000 km, and a hard stop at a
+  // jump that would more than double the odometer of a vehicle that has already travelled some distance
+  const allowed = Math.max(3000, daily * Math.max(days, 30) * 3)
+  return gap > allowed && (current < 1000 || entered > current * 2 || gap > 20000)
 }
