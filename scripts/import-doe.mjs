@@ -13,6 +13,7 @@ import path from 'node:path'
 import { openPdf, parseDocument } from './doe-parse.mjs'
 import { parseAdjustments } from './adjust-parse.mjs'
 import { parseWeek } from './week.mjs'
+import { provinceMismatches, regionRegressed } from './landmarks.mjs'
 
 const SITE = 'https://doe.gov.ph/data-and-prices/liquid-fuels/retail-pump-prices/'
 const REGIONS = [
@@ -149,6 +150,14 @@ async function main() {
       else if (old && old.areas.length >= 10 && r.region.areas.length < old.areas.length * 0.6) {
         regions.push(old)
         problems.push(`${region.id}: new week has ${r.region.areas.length} areas vs ${old.areas.length} before; kept previous data (parser may need attention)`)
+      }
+      // Province labels come from layout, so a shifted layout can file towns under the wrong province while every price row
+      // still reconciles. If the new week files more landmark towns under a wrong province than the data it replaces, keep
+      // the previous data and say which towns.
+      else if (old && regionRegressed(old.areas, r.region.areas)) {
+        regions.push(old)
+        const bad = provinceMismatches(r.region.areas).map((b) => `${b.name} under ${b.province}`).slice(0, 6).join('; ')
+        problems.push(`${region.id}: new week (${r.region.weekStart}) files towns under the wrong province (${bad}); kept previous data from week ${old.weekStart} (parser may need attention)`)
       }
       else regions.push(r.region)
       console.log(`${region.id}: ${r.region.areas.length} areas, week ${r.region.weekStart}..${r.region.weekEnd}`)
