@@ -40,7 +40,18 @@ Nov 10–16): diesel median error ₱0.25 (99% within ₱3); gasoline median ₱
 
 - Price lines are printed 1–2pt off their product label; cells are assigned to the **nearest** product row.
 - Prices appear as `72.40`, `65.1 - 66.6` and `79`; one-price rows have a one-number range, which must equal the row.
-- Province labels are centred over their group of towns; a town takes the province whose interval contains it.
+- Province labels are centred over their group of towns, and groups differ in size. `assign-runs.mjs` splits a page's
+  towns into the contiguous runs that best centre each label (exact, by dynamic programming). The earlier rule, "halfway
+  between neighbouring label centres", filed the first towns of a large group under the small group above it (Iloilo City
+  ended up under Guimaras; Tacloban, Albuera, Bantayan and Barotac Nuevo were wrong for weeks). Footer text in the
+  province column ("Date of Monitoring:") is excluded before the split, and a block with no town label still takes part
+  in it, because a label can be centred on it (Catanduanes).
+- DOE sometimes omits a province label (the 1 Dec 2026 Visayas report has none for Negros Oriental). Nothing in the page
+  can say which province those towns belong to, so the importer compares each new week with the previous report parsed
+  by the SAME parser: a town that changes province from one week to the next means a label was misread or missing, and
+  the new week is held back (the previous week stays published, with its labels re-derived by the current parser).
+  `landmarks.mjs` adds a second, absolute check on towns whose province is certain. Both are in the notes of the
+  generated file, with the towns named.
 - Visayas repeats template "ghost" labels (`Boracay`, `Aklan`) at the same coordinates on most later pages; labels
   that repeat on ≥60% of pages (min 3) after page 1 are ignored. Mindanao legitimately repeats multi-line
   province names on a few pages, so the threshold must stay above that.

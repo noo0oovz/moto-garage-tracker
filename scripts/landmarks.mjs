@@ -35,7 +35,30 @@ export const mismatchCount = (areas) => provinceMismatches(areas).length
  * produces many new mismatches at once and is caught; the known baseline does not block a good week.
  */
 export function regionRegressed(oldAreas, newAreas) {
-  return mismatchCount(newAreas) > (oldAreas ? mismatchCount(oldAreas) : 0)
+  return mismatchCount(newAreas) > (oldAreas ? mismatchCount(oldAreas) : 0) || provinceMoves(oldAreas, newAreas).length > 0
+}
+
+/**
+ * Towns that appear in both the old and the new report under a DIFFERENT province. A town does not change province from
+ * one week to the next, so any such town means a province label in the new report was misread or is missing (DOE once
+ * printed no label for Negros Oriental, and its towns were filed under the province above). This needs no hand-written
+ * list: it compares the report with the one before it. The same name can legitimately appear under two provinces in one
+ * report, so a town only counts when the old report had it under exactly one province and the new one never uses it there.
+ */
+export function provinceMoves(oldAreas, newAreas) {
+  if (!oldAreas?.length) return []
+  const provsOf = (areas) => { const m = new Map(); for (const a of areas) { const s = m.get(a.name) ?? new Set(); s.add(a.province); m.set(a.name, s) } return m }
+  const o = provsOf(oldAreas), n = provsOf(newAreas), moved = []
+  for (const [name, nowSet] of n) {
+    const before = o.get(name)
+    if (!before) continue // not reported last week: nothing to compare
+    if (![...nowSet].every((p) => !before.has(p))) continue // still under a province it had before
+    // A move TO the province a landmark town certainly belongs in is a correction of an old error, not a regression.
+    const known = LANDMARKS[name]
+    if (known && [...nowSet].every((p) => known.includes(p))) continue
+    moved.push({ name, was: [...before], now: [...nowSet] })
+  }
+  return moved
 }
 
 /**

@@ -13,7 +13,7 @@ import path from 'node:path'
 import { openPdf, parseDocument } from './doe-parse.mjs'
 import { parseAdjustments } from './adjust-parse.mjs'
 import { parseWeek } from './week.mjs'
-import { provinceMismatches, regionRegressed } from './landmarks.mjs'
+import { mismatchCount, provinceMismatches, provinceMoves, regionRegressed } from './landmarks.mjs'
 
 const SITE = 'https://doe.gov.ph/data-and-prices/liquid-fuels/retail-pump-prices/'
 const REGIONS = [
@@ -112,6 +112,23 @@ async function importRegion(region, td) {
   return { region: { id: region.id, label: region.label, weekStart: best.week.start, weekEnd: best.week.end, sources: best.sources, areas }, problems: tried }
 }
 
+/**
+ * Last week's areas for a region, parsed again with the CURRENT parser from the same PDFs. The stored file was written by
+ * whatever parser version ran that week, and when the parser improves, comparing a new week against the stored data
+ * would read every correction as a suspicious change. Comparing two parses by the same parser isolates what the REPORT
+ * changed. If the old PDFs cannot be fetched, the stored data is the fallback.
+ */
+async function reparsePrevious(old) {
+  if (!old?.sources?.length) return old?.areas
+  try {
+    const all = []
+    for (const url of old.sources) all.push(...(await parseDocument(await openPdf(await get(url, true)))).areas.filter((a) => Object.keys(a.prices).length))
+    const seen = new Set()
+    const areas = all.filter((a) => { const k = `${a.province}|${a.name}`; if (seen.has(k)) return false; seen.add(k); return true })
+    return areas.length >= Math.min(old.areas.length * 0.6, 8) ? areas : old.areas
+  } catch { return old.areas }
+}
+
 /** Weekly announced price changes, newest started week first. */
 async function importAdjustments(td) {
   const html = await get(SITE + 'price-adjustments', false)
@@ -143,6 +160,7 @@ async function main() {
     problems.push(...(r.problems ?? []))
     if (r.region) {
       const old = prev?.regions?.find((x) => x.id === region.id)
+      let baseline // last week's report parsed by the current parser, for a like-for-like comparison
       // Never replace newer data with older data (DOE sometimes reorders or reposts).
       if (old && old.weekStart > r.region.weekStart) { regions.push(old); problems.push(`${region.id}: kept newer previous week ${old.weekStart}`) }
       // A half-broken parse can still clear the minimum. If the new week has far fewer areas than the last one, the
@@ -154,10 +172,16 @@ async function main() {
       // Province labels come from layout, so a shifted layout can file towns under the wrong province while every price row
       // still reconciles. If the new week files more landmark towns under a wrong province than the data it replaces, keep
       // the previous data and say which towns.
-      else if (old && regionRegressed(old.areas, r.region.areas)) {
-        regions.push(old)
-        const bad = provinceMismatches(r.region.areas).map((b) => `${b.name} under ${b.province}`).slice(0, 6).join('; ')
-        problems.push(`${region.id}: new week (${r.region.weekStart}) files towns under the wrong province (${bad}); kept previous data from week ${old.weekStart} (parser may need attention)`)
+      else if (old && regionRegressed(baseline = await reparsePrevious(old), r.region.areas)) {
+        // Hold the new week back, but publish last week from the CURRENT parser: same report, same prices, with any province
+        // labels the old parser got wrong corrected. (Only when the re-parse is trustworthy: reparsePrevious falls back to
+        // the stored areas when the old PDFs cannot be read, in which case this is the same data as before.)
+        regions.push(baseline && baseline !== old.areas && mismatchCount(baseline) <= mismatchCount(old.areas) ? { ...old, areas: baseline } : old)
+        const bad = [
+          ...provinceMismatches(r.region.areas).map((b) => `${b.name} under ${b.province}`),
+          ...provinceMoves(baseline, r.region.areas).map((m) => `${m.name} moved from ${m.was.join('/')} to ${m.now.join('/')}`),
+        ].slice(0, 6).join('; ')
+        problems.push(`${region.id}: new week (${r.region.weekStart}) has unreliable province labels (${bad}); kept previous data from week ${old.weekStart} (parser or report may need attention)`)
       }
       else regions.push(r.region)
       console.log(`${region.id}: ${r.region.areas.length} areas, week ${r.region.weekStart}..${r.region.weekEnd}`)

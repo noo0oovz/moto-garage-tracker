@@ -44,3 +44,33 @@ describe('the shipped fuel-prices.json passes the same landmark list', () => {
     expect(total).toBeLessThanOrEqual(1)
   })
 })
+
+import { provinceMoves } from '../scripts/landmarks.mjs'
+
+describe('a town does not change province from one week to the next', () => {
+  const last = [a('Dumaguete City', 'Negros Oriental'), a('Guihulngan City', 'Negros Oriental'), a('Cadiz', 'Negros Occidental'), a('Mystery Town', 'Alpha')]
+  it('towns that stay put are fine, and new or dropped towns are ignored', () => {
+    expect(provinceMoves(last, [a('Cadiz', 'Negros Occidental'), a('Brand New', 'Beta')])).toEqual([])
+  })
+  it('a missing province label files towns under the province above, and every one of them is reported (1 Dec Visayas)', () => {
+    const now = [a('Dumaguete City', 'Negros Occidental'), a('Guihulngan City', 'Negros Occidental'), a('Cadiz', 'Negros Occidental')]
+    expect(provinceMoves(last, now).map((m) => m.name)).toEqual(['Dumaguete City', 'Guihulngan City'])
+  })
+  it('a town of unknown province that moves is reported, with where it was and where it is', () => {
+    expect(provinceMoves(last, [a('Mystery Town', 'Beta')])).toEqual([{ name: 'Mystery Town', was: ['Alpha'], now: ['Beta'] }])
+  })
+  it('a move to the province a landmark town certainly belongs in is a correction, not a regression', () => {
+    expect(provinceMoves([a('Tacloban City', 'Northern Samar')], [a('Tacloban City', 'Leyte')])).toEqual([])
+  })
+  it('a move AWAY from the right province is still caught for a landmark town', () => {
+    expect(provinceMoves([a('Cadiz', 'Negros Occidental')], [a('Cadiz', 'Southern Leyte')])).toHaveLength(1)
+  })
+  it('a name that appears under two provinces in one report (Quezon) is not a move unless neither province was there before', () => {
+    const before = [a('Quezon', 'Palawan'), a('Quezon', 'Quezon')]
+    expect(provinceMoves(before, [a('Quezon', 'Palawan')])).toEqual([])
+    expect(provinceMoves(before, [a('Quezon', 'Elsewhere')])).toHaveLength(1)
+  })
+  it('with no previous data there is nothing to compare', () => {
+    expect(provinceMoves(undefined, last)).toEqual([]); expect(provinceMoves([], last)).toEqual([]); expect(provinceMoves(null, last)).toEqual([])
+  })
+})

@@ -3,6 +3,7 @@
 // Design rule: never guess. Every row's min/max is cross-checked against the PDF's own
 // "OVERALL RANGE" columns; blocks that don't reconcile are dropped and counted.
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs'
+import { assignRuns } from './assign-runs.mjs'
 
 export const PRODUCTS = ['RON 100', 'RON 97', 'RON 95', 'RON 91', 'DIESEL', 'DIESEL PLUS', 'KEROSENE']
 const PRODUCT_RE = /^(RON 100|RON 97|RON 95|RON 91|DIESEL PLUS|DIESEL|KEROSENE)$/
@@ -217,6 +218,8 @@ export async function parseDocument(doc) {
         if (last && last.minY - it.y < rowH * 1.6) { last.parts.push(it); last.minY = it.y } else provs.push({ parts: [it], maxY: it.y, minY: it.y })
       }
     }
+    // Pass 1: each block's own town label, kept in page order. (Continuation labels and duplicates are resolved here.)
+    const found = []
     for (const b of blocks) {
       const { top, bot } = blockSpan(b)
       let mine = cityX ? cityX.items.filter((i) => i.y <= top && i.y >= bot) : []
@@ -233,33 +236,37 @@ export async function parseDocument(doc) {
         const fresh = mine.filter((i) => !emitted.has(i.s))
         if (fresh.length && fresh.length < mine.length) mine = fresh
       }
-      if (!mine.length) { stats.blocksNoLabel++; continue }
+      // A block with no town label is not emitted, but it still occupies its slot on the page, and a province label may be
+      // centred on it (Catanduanes, whose only block has no town label). The province split must see it, or the towns
+      // around it are divided wrongly.
+      if (!mine.length) { stats.blocksNoLabel++; found.push({ b, name: null, mid: (top + bot) / 2 }); continue }
       // group multi-line city names ("Dasmariñas" / "City")
       const name = join(mine)
-      // Province labels are centred vertically over their own group of towns, so the boundary between two
-      // adjacent provinces lies halfway between their label centres. A town takes the province whose
-      // interval contains it. (Nearest-centre matching mislabels towns in tall groups, e.g. Aklan -> Bohol.)
-      const mid = (top + bot) / 2
-      const centres = provs.map((pv) => (pv.maxY + pv.minY) / 2) // descending: top of page first
-      let prov = null
-      if (provs.length) {
-        const idx = centres.findIndex((c, k) => {
-          const upper = k === 0 ? Infinity : (centres[k - 1] + c) / 2
-          const lower = k === centres.length - 1 ? -Infinity : (c + centres[k + 1]) / 2
-          return mid <= upper && mid > lower
-        })
-        prov = idx >= 0 ? provs[idx] : null
-      }
+      found.push({ b, name, mid: (top + bot) / 2 })
+      emitted.add(name)
+    }
+    // Pass 2: province for every town on the page at once. A province label is printed at the vertical middle of its own
+    // run of towns, and runs differ in size, so the whole page is split into the contiguous runs that best centre each
+    // label (see assign-runs.mjs). The old per-town "halfway between label centres" rule mislabelled towns whenever two
+    // neighbouring groups were different sizes.
+    // Only real place names take part in the split. The province column also holds footer text ("Date of Monitoring:"),
+    // and counting it as a province would carve out a run of towns for it and shift every boundary above it.
+    const isPlace = (pv) => { const t = join(pv.parts); return /^[A-Za-zÑñ. -]{3,40}$/.test(t) && !/monitor|date|note|prepared|submitted|verified/i.test(t) }
+    const placeProvs = provs.filter(isPlace)
+    const labelYs = placeProvs.map((pv) => (pv.maxY + pv.minY) / 2) // descending: top of page first
+    const owner = placeProvs.length ? assignRuns(found.map((f) => f.mid), labelYs) : found.map(() => -1)
+    found.forEach((f, idx) => {
+      if (f.name === null) return // a position-only slot: it took part in the split, but there is nothing to emit
+      const prov = owner[idx] >= 0 ? placeProvs[owner[idx]] : null
       // A province is accepted only if it reads like a place name (letters only) - never boilerplate such as
       // "DATE MONITORING:" that sits in the same column.
       const provText = prov ? join(prov.parts) : ''
       const province = /^[A-Za-zÑñ. -]{3,40}$/.test(provText) && !/monitor|date|note|prepared/i.test(provText) ? provText : ''
-      const good = b.filter((x) => x.status === 'ok')
+      const good = f.b.filter((x) => x.status === 'ok')
       stats.rowsOk += good.length
-      stats.rowsDropped += b.length - good.length - b.filter((x) => x.status === 'empty').length
-      emitted.add(name)
-      areas.push({ name, province, prices: Object.fromEntries(good.map((x) => [x.product, Object.fromEntries(x.brandPrices.map((p) => [p.brand, [p.min, p.max]]))])) })
-    }
+      stats.rowsDropped += f.b.length - good.length - f.b.filter((x) => x.status === 'empty').length
+      areas.push({ name: f.name, province, prices: Object.fromEntries(good.map((x) => [x.product, Object.fromEntries(x.brandPrices.map((p) => [p.brand, [p.min, p.max]]))])) })
+    })
   }
   return { areas, stats, weekText }
 }
